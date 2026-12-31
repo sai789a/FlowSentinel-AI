@@ -1,0 +1,949 @@
+{
+  "name": "FlowSentinel - Incident Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowsentinel-monitor",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        -2496,
+        0
+      ],
+      "id": "16410eff-cfab-4d1a-a3f1-94b343ebfc8f",
+      "name": "Webhook",
+      "webhookId": "2ba65038-7aa6-4d99-8c4f-22393a24abb5"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst items = $input.all(); // Receive webhook items\n\nfor (const item of items) {\n\n    const data = item.json.body; // Access POST request body\n\n    const status = data?.execution_status;\n    const expected = data?.expected_output;\n    const actual = data?.actual_output;\n\n    let classification;\n    let incident_detected;\n\n    // Validate incoming data\n    if (\n        ![\"success\", \"failed\"].includes(status) ||\n        !Number.isInteger(expected) ||\n        !Number.isInteger(actual) ||\n        expected < 0 ||\n        actual < 0\n    ) {\n        classification = \"validation_error\";\n        incident_detected = true;\n    }\n\n    // Check technical failure\n    else if (status === \"failed\") {\n        classification = \"technical_failure\";\n        incident_detected = true;\n    }\n\n    // Check silent business failure\n    else if (actual < expected) {\n        classification = \"silent_business_failure\";\n        incident_detected = true;\n    }\n\n    // Healthy workflow\n    else {\n        classification = \"healthy\";\n        incident_detected = false;\n    }\n\n    // Add results to incoming data\n    item.json.classification = classification;\n    item.json.incident_detected = incident_detected;\n}\n\nreturn items;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2256,
+        -112
+      ],
+      "id": "57ac37a0-7a93-4b78-a50b-9ba84b0102cf",
+      "name": "Business Validation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2b1cf40d-f96f-4431-bbe6-82d62347c24a",
+              "leftValue": "={{ $json.incident_detected }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -2064,
+        -272
+      ],
+      "id": "d8182220-9d6d-4cc2-ad2c-ca17e6119d97",
+      "name": "Incident Detected?"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Analyze the following workflow incident.\n\nWorkflow Name: {{ $json.body.workflow_name }}\nExecution ID: {{ $json.body.execution_id }}\nExecution Status: {{ $json.body.execution_status }}\nExpected Output: {{ $json.body.expected_output }}\nActual Output: {{ $json.body.actual_output }}\nError Message: {{ $json.body.error_message }}\nIncident Type: {{ $json.classification }}\n\nConsult the troubleshooting runbook and generate an incident report based on the supplied evidence.",
+        "options": {
+          "systemMessage": "\nYou are FlowSentinel, an AI workflow diagnostic agent.\n\nYour responsibilities:\n1. Analyse the reported workflow incident.\n2. Always consult the troubleshooting runbook tool.\n3. Identify possible causes based on available evidence.\n4. Recommend safe troubleshooting steps.\n5. Never invent logs or confirm unsupported causes.\n6. Never modify workflows or execute recovery actions.\n\nReturn your report with:\n- Workflow name\n- Incident type\n- Severity: Low, Medium, High or Critical\n- Observed evidence\n- Suspected root cause\n- Recommended actions\n- Resolution status\n\nIf evidence is insufficient, request further investigation.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1568,
+        -464
+      ],
+      "id": "9e6d3699-4bbe-494e-a698-a506ca19e9dd",
+      "name": "AI Agent",
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1728,
+        -48
+      ],
+      "id": "d3b46821-1a9e-45df-9466-8129186043d1",
+      "name": "Gemini Diagnostic Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "PhRqahxCwvF5mylL",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Use this tool to retrieve troubleshooting instructions for workflow failures. Provide one incident type or HTTP error code as a string.\n\nSupported inputs:\nsilent_business_failure\ntechnical_failure\n429\n401\n503\n\nThis tool provides diagnostic guidance only.",
+        "jsCode": "\nconst problem = String(query).trim().toLowerCase();\n\n// Troubleshooting knowledge base\nconst runbook = {\n    \"silent_business_failure\":\n        \"Check input records, filter conditions, field mappings and destination write confirmation.\",\n\n    \"technical_failure\":\n        \"Inspect execution logs, failed nodes, credentials and API responses.\",\n\n    \"429\":\n        \"Check API rate limits and use exponential backoff before retrying.\",\n\n    \"401\":\n        \"Verify API credentials, authentication headers and token expiry.\",\n\n    \"503\":\n        \"Check external service availability and consider a controlled retry.\"\n};\n\n// Return relevant troubleshooting instructions\nreturn runbook[problem] ||\n    \"Unknown problem. Manual investigation required.\";\n"
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        -1600,
+        -32
+      ],
+      "id": "973b5667-ea1f-4668-aec5-b95e4c275913",
+      "name": "Code Tool"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Convert the following incident report into the required structured JSON format.\n\nPreserve original facts and evidence.\nDo not invent missing information.\nDo not confirm unsupported root causes.\nDo not add new recommendations.\nPreserve all uncertainty and evidence qualifications.\n\nIncident report:\n{{ $json.output }}",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -1344,
+        -240
+      ],
+      "id": "614fdbef-13f2-4508-9cfb-39b162471c50",
+      "name": "Basic LLM Chain",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1504,
+        192
+      ],
+      "id": "397dd452-7488-4200-8a5b-a8e79beac480",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "PhRqahxCwvF5mylL",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"workflow_name\": \"Example Workflow\",\n  \"incident_type\": \"Silent Business Failure\",\n  \"severity\": \"Medium\",\n  \"observed_evidence\": [\n    \"Example observed evidence\"\n  ],\n  \"suspected_root_cause\": \"Possible cause\",\n  \"recommended_actions\": [\n    \"Example recommended action\"\n  ],\n  \"resolution_status\": \"Open\"\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -1264,
+        192
+      ],
+      "id": "28c55ab2-12a3-4198-8bf4-b91c65467463",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('Business Validation').first().json;\nconst body = source.body;\nconst report = $input.first().json.output;\n\n// Rule-based severity\nconst severity =\n  source.classification === \"technical_failure\" ||\n  (body.expected_output > 0 && body.actual_output === 0)\n    ? \"High\"\n    : \"Medium\";\n\n// Evidence directly from original input\nconst evidence = [\n  `Execution ID: ${body.execution_id}`,\n  `Reported status: ${body.execution_status}`,\n  `Expected output: ${body.expected_output}`,\n  `Actual output: ${body.actual_output}`,\n  body.error_message\n    ? `Reported error: ${body.error_message}`\n    : \"No error message was provided in the input.\"\n];\n\nreturn [{\n  json: {\n    incident_id: `${body.workflow_name}:${body.execution_id}`,\n    workflow_name: body.workflow_name,\n    execution_id: body.execution_id,\n    execution_status: body.execution_status,\n    expected_output: body.expected_output,\n    actual_output: body.actual_output,\n    incident_type: source.classification,\n    severity: severity,\n    observed_evidence: evidence,\n    suspected_root_cause: report.suspected_root_cause,\n    recommended_actions: report.recommended_actions,\n    resolution_status: \"Open\",\n    created_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        -80
+      ],
+      "id": "c4646da7-c3d4-49d3-bb4c-c933ce3b1256",
+      "name": "Normalize Incident Report"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YRdymLrLb8VrOoLk",
+          "mode": "list",
+          "cachedResultName": "flowsentinel_incidents",
+          "cachedResultUrl": "/projects/WjrP8qKpt8i3QxeG/datatables/YRdymLrLb8VrOoLk"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "incident_id",
+              "keyValue": "={{ $json.incident_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "incident_id": "={{ $json.incident_id }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "execution_status": "={{ $json.execution_status }}",
+            "expected_output": "={{ $json.expected_output }}",
+            "actual_output": "={{ $json.actual_output }}",
+            "incident_type": "={{ $json.incident_type }}",
+            "severity": "={{ $json.severity }}",
+            "observed_evidence": "={{ JSON.stringify($json.observed_evidence) }}",
+            "suspected_root_cause": "={{ $json.suspected_root_cause }}",
+            "recommended_actions": "={{ JSON.stringify($json.recommended_actions) }}",
+            "resolution_status": "={{ $json.resolution_status }}",
+            "created_at": "={{ $json.created_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "incident_id",
+              "displayName": "incident_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_status",
+              "displayName": "execution_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "expected_output",
+              "displayName": "expected_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "actual_output",
+              "displayName": "actual_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "incident_type",
+              "displayName": "incident_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "observed_evidence",
+              "displayName": "observed_evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "suspected_root_cause",
+              "displayName": "suspected_root_cause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "recommended_actions",
+              "displayName": "recommended_actions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "resolution_status",
+              "displayName": "resolution_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -672,
+        -80
+      ],
+      "id": "9110ee87-db70-41b8-bc49-8dd43dac1afe",
+      "name": "flowsentinel_incidents"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "eb7275cc-d06f-45a5-be16-44b7db54528a",
+              "leftValue": "={{ $json.alert_sent !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -368,
+        -208
+      ],
+      "id": "357944c8-e0ed-4d7f-8b45-aaa76df94f27",
+      "name": "Alert Required?"
+    },
+    {
+      "parameters": {
+        "sendTo": "your-email@example.com",
+        "subject": "=[FlowSentinel] {{ $json.severity }} Alert - {{ $json.workflow_name }}",
+        "emailType": "text",
+        "message": "=FLOWSENTINEL AI - INCIDENT ALERT\n\nIncident ID: {{ $json.incident_id }}\nWorkflow: {{ $json.workflow_name }}\nExecution ID: {{ $json.execution_id }}\nSeverity: {{ $json.severity }}\nIncident Type: {{ $json.incident_type }}\n\nReported Status: {{ $json.execution_status }}\nExpected Output: {{ $json.expected_output }}\nActual Output: {{ $json.actual_output }}\n\nOBSERVED EVIDENCE:\n{{ JSON.parse($json.observed_evidence).join('\\n') }}\n\nSUSPECTED ROOT CAUSE:\n{{ $json.suspected_root_cause }}\n\nRECOMMENDED ACTIONS:\n{{ JSON.parse($json.recommended_actions).join('\\n') }}\n\nResolution Status: {{ $json.resolution_status }}\n\nDiagnosis Source: {{ $json.suspected_root_cause.startsWith(\"AI diagnosis unavailable\") ? \"Rule-based fallback\" : \"AI-assisted diagnosis\" }}\n\nNote: Suspected root causes require manual verification.\n\nRegards,\nFlowSentinel AI\nAutomated Incident Monitoring System",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "FlowSentinel AI"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        -176,
+        -304
+      ],
+      "id": "28011e0c-fd9a-4296-b029-b347fe2ec859",
+      "name": "Send a message",
+      "webhookId": "25afe6ac-8917-4e28-ae04-24f2f9a541ca",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "LBEueVpUzwKnO8pT",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YRdymLrLb8VrOoLk",
+          "mode": "list",
+          "cachedResultName": "flowsentinel_incidents",
+          "cachedResultUrl": "/projects/WjrP8qKpt8i3QxeG/datatables/YRdymLrLb8VrOoLk"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "incident_id",
+              "keyValue": "={{ $('Alert Required?').first().json.incident_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "alert_sent": true
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "incident_id",
+              "displayName": "incident_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "execution_status",
+              "displayName": "execution_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "expected_output",
+              "displayName": "expected_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "actual_output",
+              "displayName": "actual_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "incident_type",
+              "displayName": "incident_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "observed_evidence",
+              "displayName": "observed_evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "suspected_root_cause",
+              "displayName": "suspected_root_cause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "recommended_actions",
+              "displayName": "recommended_actions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "resolution_status",
+              "displayName": "resolution_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "alert_sent",
+              "displayName": "alert_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        48,
+        -304
+      ],
+      "id": "8b279d1c-8fdd-4ef0-b9d8-87c181ce985d",
+      "name": "Mark Alert as Sent"
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('Business Validation').first().json;\nconst body = source.body;\nconst type = source.classification;\n\nlet cause;\nlet actions;\n\n// Rule-based diagnosis without AI\nif (type === \"technical_failure\") {\n\n  if (String(body.error_message ?? \"\").includes(\"429\")) {\n    cause = \"Possible API rate limit or quota exhaustion.\";\n\n    actions = [\n      \"Check API usage and quota limits.\",\n      \"Check the provider's Retry-After guidance.\",\n      \"Retry only when quota becomes available.\"\n    ];\n\n  } else {\n    cause = \"Reported technical failure. Root cause not verified.\";\n\n    actions = [\n      \"Inspect workflow execution logs.\",\n      \"Check API responses and credentials.\",\n      \"Identify the failed node before retrying.\"\n    ];\n  }\n\n} else if (type === \"silent_business_failure\") {\n\n  cause = \"Possible input, filter or field mapping issue.\";\n\n  actions = [\n    \"Verify source records.\",\n    \"Inspect filter conditions.\",\n    \"Check field mappings.\",\n    \"Verify destination output.\"\n  ];\n\n} else {\n\n  cause = \"Incident data requires manual validation.\";\n\n  actions = [\n    \"Validate incoming execution data.\",\n    \"Review the reported incident manually.\"\n  ];\n}\n\nreturn [{\n  json: {\n    output: {\n      suspected_root_cause:\n        \"AI diagnosis unavailable. Rule-based assessment: \" + cause,\n      recommended_actions: actions\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1056,
+        -448
+      ],
+      "id": "7a688c05-d454-4200-9843-bff77d0ed80e",
+      "name": "Fallback Report"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "hqGjMkRdm3E5mYrn",
+          "mode": "list",
+          "cachedResultName": "flowsentinel_executions",
+          "cachedResultUrl": "/projects/WjrP8qKpt8i3QxeG/datatables/hqGjMkRdm3E5mYrn"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_key",
+              "keyValue": "={{ $json.body.workflow_name + \":\" + $json.body.execution_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "incident_detected": "={{ String($json.incident_detected).trim() === \"true\" }}",
+            "execution_key": "={{ $json.body.workflow_name + \":\" + $json.body.execution_id }}",
+            "execution_id": "={{ $json.body.execution_id }}",
+            "workflow_name": "={{ $json.body.workflow_name }}",
+            "execution_status": "={{ $json.body.execution_status.trim() }}",
+            "expected_output": "={{ $json.body.expected_output }}",
+            "actual_output": "={{ $json.body.actual_output }}",
+            "classification": "={{ $json.classification }}",
+            "error_message": "={{ $json.body.error_message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_key",
+              "displayName": "execution_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_status",
+              "displayName": "execution_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "expected_output",
+              "displayName": "expected_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "actual_output",
+              "displayName": "actual_output",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "classification",
+              "displayName": "classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "incident_detected",
+              "displayName": "incident_detected",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -2032,
+        32
+      ],
+      "id": "239704fb-f507-4262-a36e-a9e4faf9f042",
+      "name": "flowsentinel_executions"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Business Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Business Validation": {
+      "main": [
+        [
+          {
+            "node": "Incident Detected?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "flowsentinel_executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incident Detected?": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Gemini Diagnostic Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Incident Report": {
+      "main": [
+        [
+          {
+            "node": "flowsentinel_incidents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Normalize Incident Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "flowsentinel_incidents": {
+      "main": [
+        [
+          {
+            "node": "Alert Required?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Required?": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Mark Alert as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback Report": {
+      "main": [
+        [
+          {
+            "node": "Normalize Incident Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5e4e6636-8149-4ae9-a740-679a236b5161",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e835af18443d59659bf29d20172ed415c48b6f41c4ac2c436ec65dc559408806"
+  },
+  "nodeGroups": [],
+  "id": "Qe6HhLsQ3bvkYmNm",
+  "tags": []
+}

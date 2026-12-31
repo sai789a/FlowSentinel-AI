@@ -1,0 +1,154 @@
+{
+  "name": "FlowSentinel Dashboard API",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "flowsentinel-dashboard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        -384,
+        0
+      ],
+      "id": "89175560-387e-4b26-aa23-c5ad5625d615",
+      "name": "Webhook",
+      "webhookId": "b1f7bf86-5861-4151-822c-985f370b770b"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "hqGjMkRdm3E5mYrn",
+          "mode": "list",
+          "cachedResultName": "flowsentinel_executions",
+          "cachedResultUrl": "/projects/WjrP8qKpt8i3QxeG/datatables/hqGjMkRdm3E5mYrn"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -160,
+        0
+      ],
+      "id": "7245dfdf-80e1-4141-b55b-451312ee11be",
+      "name": "Get All Executions",
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YRdymLrLb8VrOoLk",
+          "mode": "list",
+          "cachedResultName": "flowsentinel_incidents",
+          "cachedResultUrl": "/projects/WjrP8qKpt8i3QxeG/datatables/YRdymLrLb8VrOoLk"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        64,
+        0
+      ],
+      "id": "1db2a78f-8a5b-4dd1-8381-fd241280f4b1",
+      "name": "Get All Incidents",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n // Retrieve execution records\nconst executions = $('Get All Executions').all()\n  .map(item => item.json)\n  .filter(item => item.execution_id != null);\n\n// Retrieve incident records\nconst incidents = $input.all()\n  .map(item => item.json)\n  .filter(item => item.incident_id != null);\n\n// Calculate total executions\nconst totalExecutions = executions.length;\n\n// Identify healthy executions\nconst healthyExecutions = executions.filter(e =>\n  e.execution_status === \"success\" &&\n  Number.isFinite(e.expected_output) &&\n  Number.isFinite(e.actual_output) &&\n  e.expected_output === e.actual_output\n).length;\n\n// Identify unknown business outcomes\nconst unknownExecutions = executions.filter(e =>\n  e.execution_status === \"success\" &&\n  (!Number.isFinite(e.expected_output) ||\n   !Number.isFinite(e.actual_output))\n).length;\n\n// Calculate failed executions\nconst failedExecutions =\n  totalExecutions - healthyExecutions - unknownExecutions;\n\n// Count open incidents\nconst openIncidents = incidents.filter(i =>\n  i.resolution_status === \"Open\"\n).length;\n\n// Count alerts marked sent\nconst alertsSent = incidents.filter(i =>\n  i.alert_sent === true\n).length;\n\n// Calculate business success rate\nconst knownExecutions = totalExecutions - unknownExecutions;\n\nconst successRate = knownExecutions > 0\n  ? Number(((healthyExecutions / knownExecutions) * 100).toFixed(2))\n  : null;\n\n// Return dashboard response\nreturn [{\n  json: {\n    metrics: {\n      total_executions: totalExecutions,\n      healthy_executions: healthyExecutions,\n      failed_executions: failedExecutions,\n      unknown_executions: unknownExecutions,\n      total_incidents: incidents.length,\n      open_incidents: openIncidents,\n      alerts_sent: alertsSent,\n      business_success_rate: successRate\n    },\n    executions: executions,\n    incidents: incidents,\n    last_updated: new Date().toISOString()\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        0
+      ],
+      "id": "1a33e1c3-6466-4bc7-96a6-bfbdd5942134",
+      "name": "Calculate Metrics"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        512,
+        0
+      ],
+      "id": "22b9eb8c-877c-4142-8de3-252abdecd0ea",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get All Executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Executions": {
+      "main": [
+        [
+          {
+            "node": "Get All Incidents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Incidents": {
+      "main": [
+        [
+          {
+            "node": "Calculate Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Metrics": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "d6b71e1f-ae11-47f0-bc20-b2c043ad0cf2",
+  "meta": {
+    "instanceId": "e835af18443d59659bf29d20172ed415c48b6f41c4ac2c436ec65dc559408806"
+  },
+  "nodeGroups": [],
+  "id": "nHKrPX1DZMjwaY9M",
+  "tags": []
+}
